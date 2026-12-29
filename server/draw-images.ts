@@ -24,6 +24,7 @@ export function pictureSlot(
     upload: "/draw-upload/" + upload,
     url: "/draw-picture/" + image,
     exists: () => images.has(image),
+    read: () => images.get(image),
     dispose() {
       writers.delete(upload);
       images.delete(image);

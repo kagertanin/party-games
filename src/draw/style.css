@@ -280,6 +280,20 @@
   place-items: center;
   color: #796d80;
 }
+.picture-loading {
+  align-content: center;
+  text-align: center;
+  gap: 0.8rem;
+  padding: 0.8rem;
+  color: var(--fabric-ink);
+}
+.draw-bar [data-start-clock] {
+  margin-left: auto;
+}
+.responses button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 .responses {
   padding: clamp(1rem, 2.5vw, 2rem);
 }
