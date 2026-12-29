@@ -5,14 +5,14 @@ import { Client, type Room } from "colyseus.js";
 import { startServer } from "../server/index.js";
 import { roomWorld, roundSpawn } from "../server/hide-worlds.js";
 import { isMapId, mapNames } from "../shared/hide/maps.js";
-import type { Player, Snapshot } from "../shared/hide/world.js";
+import { copyRange, rad, type Player, type Snapshot } from "../shared/hide/world.js";
 
 const player = (id: string, hunter: boolean): Player => ({
   id, name: id, hunter, alive: true, online: true, x: 0, y: 0, z: 0,
   yaw: 0, pitch: 0, facing: 0, form: "", ammo: 6,
 });
 
-test("all four maps have space for eleven players on either side and a clear way out", () => {
+test("all selectable maps have space for eleven players on either side and a clear way out", () => {
   for (const id of Object.keys(mapNames)) {
     assert.ok(isMapId(id));
     const world = roomWorld(id);
@@ -33,6 +33,25 @@ test("all four maps have space for eleven players on either side and a clear way
       }
     }
     assert.ok(world.level.props.every(p => world.models[p.id]));
+  }
+});
+
+test("every market and theatre hider can copy a nearby prop immediately after spawning", () => {
+  for (const mapId of ["market", "theatre"] as const) {
+    const world = roomWorld(mapId);
+    const placed: Player[] = [];
+    for (let i = 0; i < 11; i++) {
+      const p = player(String(i), false);
+      const spawn = roundSpawn(world, p, i, placed);
+      Object.assign(p, spawn, { yaw: spawn.yaw * rad });
+      const { prop } = world.target(p, placed, copyRange);
+      assert.ok(prop >= 0, `${mapId} spawn ${i} has a disguise in sight`);
+      p.form = world.level.props[prop].id;
+      p.facing = (world.level.props[prop].yaw ?? 0) * rad;
+      assert.ok(world.models[p.form].disguise);
+      assert.ok(world.fits(p, p.x, p.z, world.hiderColliders(p, placed)), `${mapId} spawn ${i}`);
+      placed.push(p);
+    }
   }
 });
 

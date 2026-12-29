@@ -1,11 +1,12 @@
 import type { Point, Shot } from "../../shared/hide/shot";
 import { Client, type Room } from "colyseus.js";
 import { type Snapshot } from "../../shared/hide/world";
-import { isHideSetting, settingLimits, validSetting, type HideSettings } from "../../shared/hide/settings";
+import { HIDE_KICKED, isHideSetting, settingLimits, validSetting, type HideSettings } from "../../shared/hide/settings";
 import type { createScene } from "./scene";
 import type { MapId } from "../../shared/hide/maps";
 import { loadWorld } from "./load-map";
-import { escape } from "../rooms/ui";
+import { watchablePlayers } from "./spectator";
+import { escape, renameButton, editRoomName } from "../rooms/ui";
 import { isMapId, mapNames } from "../../shared/hide/maps";
 import brand from "../home-art/logo.webp";
 import hidePatch from "../home-art/hide.webp";
@@ -29,8 +30,11 @@ export function mount(app: HTMLElement) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#ede7fb");
   app.innerHTML = `<main class="hide-game survey-app" data-screen="entry">
     <canvas data-world-input></canvas><div class="hide-hud"></div><div class="hide-aim"></div>
+    <div class="hide-guide" hidden></div>
+    <div class="hide-watch" hidden><button type="button" data-watch="-1" aria-label="Предыдущий игрок">‹</button>
+      <span aria-live="polite"></span><button type="button" data-watch="1" aria-label="Следующий игрок">›</button></div>
     <div class="hide-touch" data-world-input><div class="stick" aria-label="Движение">✥</div>
-      <div class="hide-touch-actions"><button class="jump" hidden>Прыжок</button><button class="taunt" hidden>Дразнилка</button><button class="action">Действие</button></div></div>
+      <div class="hide-touch-actions"><button class="jump" hidden>Прыжок</button><button class="rotate" hidden>Повернуть ↻</button><button class="taunt" hidden>Дразнилка</button><button class="action">Действие</button></div></div>
     <div class="hide-menu">
       <header class="hide-header"><img src="${brand}" width="550" height="204" alt="И.Г.Р.Ы."><a href="/">Все игры</a></header>
       <section class="hide-panel"></section>
@@ -42,6 +46,10 @@ export function mount(app: HTMLElement) {
     out = root.querySelector("output")!;
   const action = root.querySelector<HTMLButtonElement>(".action")!;
   const jump = root.querySelector<HTMLButtonElement>(".jump")!;
+  const rotate = root.querySelector<HTMLButtonElement>(".rotate")!;
+  const guide = root.querySelector<HTMLElement>(".hide-guide")!;
+  const watch = root.querySelector<HTMLElement>(".hide-watch")!;
+  let spectatedId = "", copiedAt = 0;
   const taunt = root.querySelector<HTMLButtonElement>(".taunt")!;
   const invited = new URL(location.href).searchParams.get("room")?.trim() ?? "";
   const client = new Client(
@@ -60,6 +68,8 @@ export function mount(app: HTMLElement) {
     seenAt = 0,
     stamp = "",
     messageTimer = 0;
+  let nameDialog: HTMLDialogElement | undefined;
+  let removing = "";
   const key = "hide.connection",
     nameKey = "hide.name";
   function notify(s: string) {
@@ -148,6 +158,13 @@ export function mount(app: HTMLElement) {
     r.onMessage("feedback", (s: string) => notify(s));
     r.onMessage("view", (v: Snapshot) => {
       view = v;
+      if (v.phase !== "lobby") {
+        nameDialog?.close();
+        removing = "";
+      } else {
+        const name = v.players.find(player => player.id === r.sessionId)?.name;
+        if (name && localStorage.getItem(nameKey) !== name) localStorage.setItem(nameKey, name);
+      }
       seenAt = performance.now();
       const selected = v.mapId ?? "office";
       if (selected !== sceneMap) {
@@ -161,8 +178,16 @@ export function mount(app: HTMLElement) {
       else if (v.phase !== "lobby" && !sceneLoad) void openScene(selected, r);
       render();
     });
-    r.onLeave(() => {
+    r.onLeave(code => {
       sceneLoad?.abort();
+      nameDialog?.close();
+      if (code === HIDE_KICKED) {
+        sessionStorage.removeItem(key);
+        room = undefined;
+        view = undefined;
+        form("Ведущий исключил вас из комнаты.");
+        return;
+      }
       location.reload();
     });
     r.send("sync");
@@ -199,11 +224,17 @@ export function mount(app: HTMLElement) {
     const play =
       ready && (v.phase === "hunt" || (v.phase === "hide" && !me.hunter));
     // Most snapshots only move characters. Update DOM on visible state changes.
+    const targets = !me.alive && play ? watchablePlayers(me, v.players) : [];
+    const selected = targets.find(p => p.id === spectatedId) ?? targets[0];
+    spectatedId = selected?.id ?? "";
+    if (spectatedId) scene?.watch(spectatedId);
+    if (!me.form || !play) copiedAt = 0;
+    else if (!copiedAt) copiedAt = performance.now();
     const signature = play
-      ? "play:" + me.hunter + ":" + me.alive
+      ? JSON.stringify([v.phase, me.hunter, me.alive, me.form, spectatedId, selected?.name, targets.length])
       : JSON.stringify([
           ready, sceneFailed, v.phase, v.winner, v.host, v.mapId,
-          v.phase === "lobby" && v.settings,
+          v.phase === "lobby" && v.settings, removing,
           v.phase === "lobby" && v.players.map((p) => [p.id, p.name, p.hunter, p.online]),
         ]);
     if (stamp === signature) return;
@@ -214,8 +245,17 @@ export function mount(app: HTMLElement) {
     panel.hidden = play;
     action.textContent = me.hunter ? "Выстрел" : "Скопировать";
     action.hidden = !me.alive;
-    jump.hidden = !play || me.hunter || !me.alive;
-    taunt.hidden = jump.hidden;
+    jump.hidden = !play || !me.alive;
+    taunt.hidden = jump.hidden || me.hunter;
+    rotate.hidden = taunt.hidden || !me.form;
+    root.dataset.spectating = String(play && !me.alive);
+    guide.hidden = true;
+    watch.hidden = !selected || !scene?.isWatching();
+    if (selected) {
+      watch.querySelector("span")!.textContent = selected.name;
+      for (const b of watch.querySelectorAll("button")) b.disabled = targets.length < 2;
+    }
+    if (!me.alive && document.pointerLockElement) document.exitPointerLock();
     if (play) return;
     if (document.pointerLockElement) document.exitPointerLock();
     if (v.phase !== "lobby" && !ready) {
@@ -243,14 +283,13 @@ export function mount(app: HTMLElement) {
     }
     const host = v.host === me.id,
       canStart =
-        v.players.some((p) => p.hunter) &&
-        v.players.some((p) => !p.hunter) &&
-        v.players.every((p) => p.online);
+        v.players.some((p) => p.online && p.hunter) &&
+        v.players.some((p) => p.online && !p.hunter);
     // Keep the controls mounted while players join or change sides.
     // Rebuilding them would discard a partially typed setting on a lobby update.
     if (!panel.querySelector(".hide-settings")) {
       panel.innerHTML = `<header class="survey-online-heading">
-        <div class="survey-online-overview"><h1>Комната ожидания</h1><p class="hide-count"></p></div>
+        <div class="survey-online-overview"><h1>Комната ожидания</h1><p class="hide-count"></p>${renameButton()}</div>
         <div class="survey-online-invites"><label class="survey-online-code hide-room-code">Код комнаты
         <input readonly value="${escape(room.roomId)}"></label><div class="survey-online-copy">
         <button class="survey-button secondary-action" id="copy-code">Скопировать код</button>
@@ -264,7 +303,7 @@ export function mount(app: HTMLElement) {
         <footer class="survey-online-footer"><p class="hide-start-wait"></p>
         <button class="survey-button primary-action" id="start">Начать раунд</button></footer>`;
     }
-    panel.querySelector(".hide-count")!.textContent = "Прятки · В комнате " + v.players.length + " из 12";
+    panel.querySelector(".hide-count")!.textContent = "Прятки · В комнате " + v.players.filter(p => p.online).length + " из 12";
     const settings = panel.querySelector<HTMLFieldSetElement>(".hide-settings")!;
     settings.disabled = !host;
     settings.querySelector("select")!.value = v.mapId ?? "office";
@@ -276,25 +315,19 @@ export function mount(app: HTMLElement) {
     start.hidden = !host;
     start.disabled = !canStart;
     const wait = panel.querySelector<HTMLElement>(".hide-start-wait")!;
-    wait.textContent = !canStart ? "Для старта нужны водящий и прячущийся. Все игроки должны быть на связи." :
+    wait.textContent = !canStart ? "Для старта нужны водящий и прячущийся в сети." :
       host ? "" : "Раунд начнёт ведущий.";
-    panel.querySelector("ul")!.innerHTML =
-      v.players
-        .map(
-          (p) =>
-            "<li><span>" +
-            escape(p.name) +
-            (p.id === me.id ? " · вы" : "") +
-            (p.online ? "" : " · отключён") +
-            '</span><button class="survey-button secondary-action" data-role="' +
-            escape(p.id) +
-            '" ' +
-            (host || p.id === me.id ? "" : "disabled") +
-            ">" +
-            (p.hunter ? "Водит" : "Прячется") +
-            "</button></li>",
-        )
-        .join("");
+    panel.querySelector("ul")!.innerHTML = v.players.map(p => {
+      const id = escape(p.id);
+      const manage = !host || p.id === me.id ? "" : removing === p.id
+        ? `<button type="button" class="survey-button secondary-action" data-cancel-kick>Отмена</button>
+           <button type="button" class="survey-button secondary-action" data-kick="${id}">Исключить</button>`
+        : `<button type="button" class="survey-button secondary-action" data-review-kick="${id}"
+             aria-label="Исключить игрока ${escape(p.name)}" title="Исключить игрока">×</button>`;
+      return `<li><span>${escape(p.name)}${p.id === me.id ? " · вы" : ""}${p.online ? "" : " · отключён"}</span>
+        <button type="button" class="survey-button secondary-action" data-role="${id}"
+          ${p.online && (host || p.id === me.id) ? "" : "disabled"}>${p.hunter ? "Водит" : "Прячется"}</button>${manage}</li>`;
+    }).join("");
   }
   panel.addEventListener("change", (event) => {
     const field = event.target;
@@ -317,6 +350,19 @@ export function mount(app: HTMLElement) {
   panel.addEventListener("click", async (e) => {
     const b = (e.target as HTMLElement).closest("button");
     if (!b || !room || !view) return;
+    if (view.phase === "lobby" && b.dataset.roomAction === "rename") {
+      const me = view.players.find(p => p.id === room!.sessionId);
+      if (me) nameDialog = editRoomName(me.name, name => room?.send("rename", { name }));
+    }
+    if (b.hasAttribute("data-cancel-kick") || b.dataset.reviewKick) {
+      removing = b.dataset.reviewKick ?? "";
+      render();
+    }
+    if (b.dataset.kick && b.dataset.kick === removing) {
+      removing = "";
+      room.send("kick", { id: b.dataset.kick });
+      render();
+    }
     if (b.dataset.role) {
       const p = view.players.find((p) => p.id === b.dataset.role)!;
       room.send("role", { id: p.id, hunter: !p.hunter });
@@ -356,12 +402,28 @@ export function mount(app: HTMLElement) {
       "   Осталось: " +
       view.remaining;
     if (hud.textContent !== status) hud.textContent = status;
-    const hint = matchMedia("(pointer:coarse)").matches
+    const touch = matchMedia("(pointer:coarse)").matches;
+    if (root.dataset.spectating === "true") watch.hidden = !spectatedId || !scene?.isWatching();
+    const hint = !me.alive ? (scene?.isWatching() ? "Наблюдаете за игроком" : "Вы выбыли") : touch
       ? "Слева — движение, справа — обзор"
-      : "WASD — движение · мышь — обзор · " +
-        (me.hunter ? "ЛКМ — выстрел" : "пробел — прыжок · E — скопировать · Q — дразнилка") +
-        " · щёлкните для захвата мыши";
+      : "WASD — движение · пробел — прыжок · " +
+        (me.hunter ? "ЛКМ — выстрел" : "E — скопировать · R — поворот · Q — дразнилка");
     if (hud.dataset.hint !== hint) hud.dataset.hint = hint;
+    let instruction = "";
+    if (root.dataset.play === "true" && me.alive && !me.hunter) {
+      if (!me.form) {
+        if (!touch && document.pointerLockElement !== canvas)
+          instruction = "Щёлкните по карте, чтобы осмотреться мышью.";
+        else if (scene?.canCopy())
+          instruction = touch ? "Нажмите «Скопировать», чтобы стать этим предметом." : "Нажмите E, чтобы превратиться в этот предмет.";
+        else instruction = "Подойдите к предмету и наведите на него точку в центре экрана. Подходящий предмет подсветится.";
+      } else if (performance.now() - copiedAt < 11000) {
+        instruction = touch ? "Вы стали предметом! Займите место, нажмите «Повернуть» и замрите."
+          : "Вы стали предметом! Займите место, повернитесь клавишей R и замрите.";
+      }
+    }
+    guide.hidden = !instruction;
+    if (guide.textContent !== instruction) guide.textContent = instruction;
   }, 150);
   const pad = root.querySelector<HTMLElement>(".stick")!;
   function joystick(e: PointerEvent) {
@@ -379,6 +441,33 @@ export function mount(app: HTMLElement) {
   };
   pad.onlostpointercapture = e => scene?.joystick(0, 0, e.timeStamp);
   action.onclick = () => scene?.action();
+  function rotateProp(step: number) {
+    const me = view?.players.find(p => p.id === room?.sessionId);
+    if (me?.alive && me.form && !me.hunter && (view?.phase === "hide" || view?.phase === "hunt")) {
+      room?.send("rotate", step);
+    }
+  }
+  rotate.onclick = () => rotateProp(-1);
+  function switchView(step: number) {
+    const me = view?.players.find(p => p.id === room?.sessionId);
+    if (!view || !me || me.alive || view.phase !== "hunt") return;
+    const targets = watchablePlayers(me, view.players);
+    if (!targets.length) return;
+    const index = targets.findIndex(p => p.id === spectatedId);
+    spectatedId = targets[(index + step + targets.length) % targets.length].id;
+    scene?.watch(spectatedId, true);
+    render();
+  }
+  for (const b of watch.querySelectorAll<HTMLButtonElement>("[data-watch]"))
+    b.onclick = () => switchView(Number(b.dataset.watch));
+  window.addEventListener("keydown", event => {
+    if (event.repeat || root.dataset.play !== "true" || event.target instanceof HTMLInputElement) return;
+    if (event.code === "KeyR") rotateProp(event.shiftKey ? 1 : -1);
+    if (root.dataset.spectating === "true" && ["ArrowLeft", "ArrowRight"].includes(event.code)) {
+      event.preventDefault();
+      switchView(event.code === "ArrowRight" ? 1 : -1);
+    }
+  });
   taunt.onclick = () => { if (!taunt.hidden) room?.send("taunt"); };
   jump.onpointerdown = (e) => { e.preventDefault(); scene?.jump(); };
   window.addEventListener("keydown", (event) => {

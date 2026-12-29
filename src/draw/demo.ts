@@ -8,6 +8,7 @@ import {
 import {
   applyRevealFrame,
   normalizeCaption,
+  validateCaption,
   prepareReveal,
   setHeart,
   heartCounts,
@@ -198,16 +199,7 @@ export class DrawDemo {
       id !== this.artist &&
       !this.captions.has(id)
     ) {
-      const text = String(data.text ?? "").trim(),
-        key = normalizeCaption(text);
-      if (!key || text.length > 80)
-        throw Error("Введите подпись до 80 знаков.");
-      if (
-        [this.example(this.artist).prompt, ...this.captions.values()].some(
-          (s) => normalizeCaption(s) === key,
-        )
-      )
-        throw Error("Такой вариант уже есть. Попробуйте другую подпись.");
+      const text = validateCaption(data.text, this.example(this.artist).prompt, this.captions.values());
       this.captions.set(id, text);
       if (
         this.perspective === "auto" ||

@@ -1,3 +1,5 @@
+import { nameError, normalizePlayerName } from "../../shared/player-name";
+
 export const escape = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -69,4 +71,38 @@ export function roomFooter(
           ${isHost ? `<button class="survey-button primary-action" type="button" data-room-action="start" ${canStart ? "" : "disabled"}>Начать игру</button>` : ""}
         </div>
       </footer>`;
+}
+
+export function renameButton(disabled = false) {
+  return `<button class="survey-button secondary-action" type="button" data-room-action="rename" aria-haspopup="dialog" ${disabled ? "disabled" : ""}>Изменить имя</button>`;
+}
+
+export function editRoomName(name: string, save: (name: string) => void) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "survey-app survey-start-dialog survey-online-dialog room-name-dialog";
+  dialog.setAttribute("aria-label", "Изменить имя");
+  dialog.innerHTML = `<form class="survey-start-form"><h2>Изменить имя</h2>
+    <label>Ваше имя <input name="name" maxlength="24" autocomplete="nickname" required></label>
+    <div class="survey-dialog-actions"><button type="button" class="survey-button secondary-action">Отмена</button>
+    <button type="submit" class="survey-button primary-action">Сохранить</button></div></form>`;
+  const input = dialog.querySelector("input")!;
+  input.value = name;
+  input.oninput = () => input.setCustomValidity("");
+  dialog.querySelector("button")!.onclick = () => dialog.close();
+  dialog.querySelector("form")!.onsubmit = (event) => {
+    event.preventDefault();
+    const next = normalizePlayerName(input.value);
+    if (!next) {
+      input.setCustomValidity(nameError);
+      input.reportValidity();
+      return;
+    }
+    if (next !== name) save(next);
+    dialog.close();
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  input.select();
+  return dialog;
 }

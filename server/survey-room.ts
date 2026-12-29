@@ -27,6 +27,8 @@ import { SurveyGame, SURVEY_TEAM_NAMES, TurnReadiness, type Question, type TurnR
 import { getTurnTiming, READINESS_MS } from "../src/survey/turn-timing.js";
 import { isSurveyMetricAction, SurveyMetrics } from "./survey-metrics.js";
 
+import { nameError, normalizePlayerName } from "../shared/player-name.js";
+
 const activeCodes = new Set<string>();
 const RECONNECT_SECONDS = 90;
 const METRICS_THROTTLE_MS = 250;
@@ -59,10 +61,8 @@ type Match = {
 };
 
 function playerName(value: unknown): string {
-  const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
-  if (!name || name.length > 24 || /[\p{Cc}\p{Cf}]/u.test(name)) {
-    throw new ServerError(ErrorCode.AUTH_FAILED, "Введите имя длиной от 1 до 24 символов.");
-  }
+  const name = normalizePlayerName(value);
+  if (!name) throw new ServerError(ErrorCode.AUTH_FAILED, nameError);
   return name;
 }
 
@@ -351,6 +351,10 @@ export class SurveyRoom extends Room {
     action: Exclude<SurveyOnlineAction, { phaseId: number }>,
     now: number,
   ) {
+    if (action.type === "rename") {
+      member.name = playerName(action.name);
+      return;
+    }
     if (action.type === "take-seat") {
       this.takeSeat(member, action.team, action.seat);
       return;

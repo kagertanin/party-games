@@ -305,3 +305,40 @@
   .hide-game .survey-online-overview { flex: auto; }
   .hide-game #start { width: 100%; }
 }
+
+.hide-game[data-spectating="true"] :is(.hide-touch, .hide-aim) { display: none; }
+.hide-game .hide-aim.copyable {
+  width: 13px;
+  height: 13px;
+  border: 3px solid #ffdf79;
+  background: #3f3347;
+  box-shadow: 0 0 0 1px #392644;
+}
+.hide-guide, .hide-watch {
+  position: absolute;
+  bottom: max(1.3rem, env(safe-area-inset-bottom));
+  max-width: min(88vw, 35rem);
+  padding: .6rem 1rem;
+  color: var(--fabric-ink);
+  background: var(--fabric-weave) 0 0 / 72px repeat, var(--fabric-cream);
+  border: 2px solid transparent;
+  border-image: var(--fabric-edge) 26 / 7px / 2px round;
+  border-radius: .7rem;
+  text-align: center;
+}
+.hide-guide { pointer-events: none; font-weight: 650; }
+.hide-watch { display: flex; align-items: center; gap: .8rem; }
+.hide-watch span { min-width: 6rem; overflow-wrap: anywhere; font-weight: 700; }
+.hide-watch button {
+  min-width: 2.6rem;
+  min-height: 2.6rem;
+  font: bold 1.6rem/1 sans-serif;
+  color: var(--fabric-ink);
+  background: var(--fabric-lilac);
+  border: 1px solid currentColor;
+  border-radius: .55rem;
+}
+.hide-watch button:disabled { visibility: hidden; }
+@media (pointer: coarse) {
+  .hide-guide { bottom: auto; top: 5.5rem; max-width: min(88vw, 30rem); }
+}

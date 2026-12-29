@@ -19,6 +19,8 @@ const daylight = {
   house:  { horizon: 0xe2d1bf, sky: 0xfff2e0, ground: 0xc6cabb, sun: 0xffdfae, from: [-25, 22, 15] },
   school: { horizon: 0xc4dceb, sky: 0xfff7ea, ground: 0xc6d0bf, sun: 0xffe9c5, from: [19, 35, 25] },
   woods:  { horizon: 0xeebd91, sky: 0xffe6cd, ground: 0xbfc4a9, sun: 0xffca94, from: [-32, 15, 8] },
+  market: { horizon: 0xc9dfe5, sky: 0xfff6df, ground: 0xccc5ae, sun: 0xffdfac, from: [-21, 32, 16] },
+  theatre: { horizon: 0x50485d, sky: 0xffecd6, ground: 0xbdb3bd, sun: 0xffe6c4, from: [4, 26, 18] },
 } satisfies Record<MapId, { horizon: number; sky: number; ground: number; sun: number; from: number[] }>;
 
 export function lightScene(id: MapId, scene: T.Scene, sky: T.HemisphereLight, sun: T.DirectionalLight) {

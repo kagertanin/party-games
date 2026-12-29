@@ -8,7 +8,7 @@ export function drawIntro(phase: Phase) {
 }
 export const DRAW_TIMES = {
   drawing: 120000,
-  captions: 30000,
+  captions: 60000,
   vote: 40000,
   reveal: 0,
 };

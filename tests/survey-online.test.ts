@@ -84,6 +84,27 @@ async function openSurveyServer(t: TestContext) {
   return { create, join, resume, send, takeSeat, viewWhen, expectRejected, departures, expulsions };
 }
 
+test("lobby members rename themselves without changing seats, ownership or reconnect identity", async t => {
+  const { create, join, resume, send, takeSeat, viewWhen, expectRejected } = await openSurveyServer(t);
+  const host = await create();
+  const guest = await join(host, "Ведущий");
+  await takeSeat(host, 0, 0);
+  await takeSeat(guest, 1, 0);
+  send(host, { type: "rename", name: "Шам" });
+  send(guest, { type: "rename", name: "  Шам   Второй " });
+  const renamed = await viewWhen(host, v => getSeat(v, 0, 0)?.name === "Шам" && getSeat(v, 1, 0)?.name === "Шам Второй");
+  assert.equal(renamed.owner, host.sessionId);
+  send(guest, { type: "rename", name: " " });
+  await expectRejected(guest, /имя/);
+  const token = guest.reconnectionToken;
+  guest.connection.close();
+  await viewWhen(host, v => getSeat(v, 1, 0)?.connected === false);
+  const back = await resume(token);
+  const after = await viewWhen(back, v => getSeat(v, 1, 0)?.connected === true);
+  assert.equal(getSeat(after, 1, 0)?.id, guest.sessionId);
+  assert.equal(getSeat(after, 1, 0)?.name, "Шам Второй");
+});
+
 test("survey rooms share a private lobby and authoritative play across clients", { timeout: 10_000 }, async (t) => {
   const { create, join, resume, send, takeSeat, viewWhen, expectRejected } = await openSurveyServer(t);
   const host = await create();

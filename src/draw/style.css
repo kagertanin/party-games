@@ -593,3 +593,19 @@
  .answer-trail { grid-template-rows:repeat(var(--answers),minmax(2.5rem,auto)); }
  .answer-trail > li { grid-column:1; grid-row:var(--single-row); }
 }
+
+.responses #caption-error { margin: 0; color: #932a50; font-weight: 650; }
+.responses #caption-error:empty { display: none; }
+.responses input[aria-invalid="true"] { outline: 2px solid #ad446a; }
+.responses .caption-accepted { color: #32644c; font-weight: 650; }
+.hearts-open .recap-heading h1 { color: #832b54; }
+.hearts-open .review-window { padding: .4rem .9rem; border-radius: .8rem; background: #f8ddec; text-wrap: balance; }
+.risovach .heart-glyph { font: 800 1.45rem/1 system-ui, sans-serif; }
+.risovach .review-heart:not(:disabled) { border: 2px solid #ab5979; min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  .hearts-open .recap-heading, .caption-accepted { animation: answer-in .45s ease-out both; }
+  .review-heart[aria-pressed="true"] .heart-glyph { animation: draw-heart-pop .38s ease-out; }
+}
+@keyframes draw-heart-pop {
+  45% { transform: scale(1.35) rotate(-9deg); }
+}

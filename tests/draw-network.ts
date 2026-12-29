@@ -55,6 +55,10 @@ try {
   );
   rooms.push(guest);
   await until(() => view(guest)?.players.length === 3, "initial lobby");
+  act(guest, "rename", { name: "Второй Шам" });
+  act(rooms[0], "rename", { name: "Шам" });
+  await until(() => view(rooms[0]).players.some(p => p.name === "Второй Шам" && p.id === guest.sessionId)
+    && view(guest).players.some(p => p.name === "Шам" && p.id === rooms[0].sessionId), "new names visible to host and guest");
   act(guest, "kick", { member: extra.sessionId });
   await until(() => view(extra)?.players.length === 3, "guest cannot remove");
   const removed = new Promise<number>((resolve) => extra.onLeave(resolve));
@@ -125,6 +129,7 @@ try {
   assert.ok(rooms.every((r) => !view(r).avatarUpload));
   act(rooms[0], "start");
   await until(() => allAt("drawing"), "drawing");
+  assert.equal(view(rooms[0]).players.find(p => p.id === guest.sessionId)?.name, "Второй Шам");
   const prompts = new Map(rooms.map((r) => [r.sessionId, view(r).prompt!]));
   assert.equal(new Set(prompts.values()).size, 12);
   await Promise.all(

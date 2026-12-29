@@ -7,21 +7,19 @@ import schoolModels from "../shared/hide/school-models.json" with { type: "json"
 import woods from "../shared/hide/woods.json" with { type: "json" };
 import woodsModels from "../shared/hide/woods-models.json" with { type: "json" };
 import { createWorld, type HideWorld, type MapLevel, type ModelCatalogue, type Player } from "../shared/hide/world.js";
-import type { MapId } from "../shared/hide/maps.js";
+import market from "../shared/hide/market.json" with { type: "json" };
+import theatre from "../shared/hide/theatre.json" with { type: "json" };
+import { mapModelSets, type MapId } from "../shared/hide/maps.js";
 
-const maps: Record<MapId, [MapLevel, ModelCatalogue]> = {
-  office: [office, officeModels],
-  house: [house, houseModels],
-  school: [school, schoolModels],
-  woods: [woods, woodsModels],
-};
+const levels = { office, house, school, woods, market, theatre } satisfies Record<MapId, MapLevel>;
+const catalogues = { office: officeModels, house: houseModels, school: schoolModels, woods: woodsModels } satisfies Record<typeof mapModelSets[MapId], ModelCatalogue>;
 
 // Many rooms can use one immutable geometry index.
 const worlds = new Map<MapId, HideWorld>();
 export function roomWorld(id: MapId): HideWorld {
   let world = worlds.get(id);
   if (!world) {
-    world = createWorld(...maps[id]);
+    world = createWorld(levels[id], catalogues[mapModelSets[id]]);
     worlds.set(id, world);
   }
   return world;

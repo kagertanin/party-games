@@ -20,7 +20,7 @@ export function mountReveal(
 ) {
   root.innerHTML = `<div class="draw-recap">
     <header class="recap-heading" aria-hidden="true"><span>Рисунок ${v.turn + 1} из ${v.total}</span>
-    <h1>Подсчёт итогов</h1><p class="review-window" hidden>Отметь любимые фразы <b class="draw-clock" aria-label="Осталось времени на сердечки"></b></p></header>
+    <h1>Подсчёт итогов</h1><p class="review-window" hidden>Жми ♡ у фраз, которые понравились <b class="draw-clock" aria-label="Осталось времени на сердечки"></b></p></header>
     <div class="recap-rail"><figure class="recap-picture">${picture}</figure>
     <aside class="draw-ranking" hidden><h2>Таблица очков</h2><ol></ol></aside></div>
     <section class="recap-answers"><ol class="answer-trail" aria-live="polite" aria-relevant="additions text"></ol></section></div>`;
@@ -206,14 +206,16 @@ export function mountReveal(
         b.className = "review-heart";
         b.disabled = title.author === next.you;
         b.setAttribute("aria-label", "Сердечко за фразу «" + title.text + "»");
+        b.innerHTML = '<span class="heart-glyph" aria-hidden="true"></span><span></span><b></b>';
+        b.children[1].textContent = b.disabled ? "Твоя фраза" : "Нравится";
         b.onclick = () =>
           like(title.id, b!.getAttribute("aria-pressed") !== "true");
         tile.append(b);
       }
       const liked = next.liked?.includes(title.id) ?? false;
       b.setAttribute("aria-pressed", String(liked));
-      b.textContent =
-        (liked ? "♥" : "♡") + " " + (next.heartCounts?.[title.id] ?? 0);
+      b.children[0].textContent = liked ? "♥" : "♡";
+      b.children[2].textContent = String(next.heartCounts?.[title.id] ?? 0);
     }
   }
 
@@ -240,8 +242,10 @@ export function mountReveal(
       const showRanking = frame.kind !== "ballots";
       root.querySelector<HTMLElement>(".draw-ranking")!.hidden = !showRanking;
       if (showRanking) score(next, frame, animate);
-      root.querySelector<HTMLElement>(".review-window")!.hidden =
-        frame.kind !== "favorites";
+      const heartsOpen = frame.kind === "favorites";
+      root.querySelector(".recap-heading h1")!.textContent = heartsOpen ? "Раздайте сердечки" : "Подсчёт итогов";
+      root.querySelector<HTMLElement>(".review-window")!.hidden = !heartsOpen;
+      root.querySelector(".draw-recap")!.classList.toggle("hearts-open", heartsOpen);
     }
     if (frame.kind === "favorites") favorites(next);
   }

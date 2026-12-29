@@ -1,4 +1,4 @@
-import { roomForm, roomHeading, roomFooter } from "../rooms/ui";
+import { roomForm, roomHeading, roomFooter, renameButton, editRoomName } from "../rooms/ui";
 import "./online-lobby.css";
 import type { Client, Room } from "colyseus.js";
 import {
@@ -77,6 +77,7 @@ export function createSurveyLobby(app: HTMLElement, onUpdate: () => void) {
   let mode: "create" | "join" = "create";
   let managedMember: string | null = null;
   let confirmingKick = false;
+  let nameDialog: HTMLDialogElement | undefined;
 
   function selectMember(id: string | null) {
     managedMember = id;
@@ -236,6 +237,7 @@ export function createSurveyLobby(app: HTMLElement, onUpdate: () => void) {
   }
 
   function dropRoom() {
+    nameDialog?.close();
     closePackDialog(false);
     const active = room;
     room = null;
@@ -264,6 +266,9 @@ export function createSurveyLobby(app: HTMLElement, onUpdate: () => void) {
       }
       view = next;
       const members = next.teams.flatMap(({ players }) => players).concat(next.unassigned ?? []);
+      if (next.match) nameDialog?.close();
+      const me = members.find(member => member.id === next.you);
+      if (me && readSession(NAME_KEY) !== me.name) writeSession(NAME_KEY, me.name);
       if (next.match || next.you !== next.owner || !members.some(({ id }) => id === managedMember)) {
         selectMember(null);
       }
@@ -473,6 +478,7 @@ export function createSurveyLobby(app: HTMLElement, onUpdate: () => void) {
 
     return `<main class="survey-wrap survey-online-lobby" aria-labelledby="survey-online-lobby-title">
 ${roomHeading(code, connected, seats, notice, `          <div class="survey-online-pack">
+            ${renameButton(!canEdit)}
             <span class="survey-online-pack-label${activePack === "adult" ? " is-adult" : ""}">Набор <strong>${activePack === "adult" ? "18+" : "Классика"}</strong></span>
             ${isHost && view.questionPacks?.length ? `<button type="button" class="survey-button secondary-action"
               data-room-action="question-packs" aria-haspopup="dialog" ${canEdit ? "" : "disabled"}>Выбрать пак вопросов</button>` : ""}
@@ -568,6 +574,13 @@ ${roomFooter(startMessage, isHost, Boolean(canStart && room && !pending), Boolea
         updateDialog();
         break;
       case "close": close(); break;
+      case "rename": {
+        if (!view || view.match || !room || pending) break;
+        const me = [...view.teams.flatMap(team => team.players), ...(view.unassigned ?? [])]
+          .find(member => member.id === view!.you);
+        if (me) nameDialog = editRoomName(me.name, name => send({type: "rename", name}));
+        break;
+      }
       case "question-packs": openPackDialog(); break;
       case "start": send({ type: "start" }); break;
       case "add-team": send({ type: "add-team" }); break;

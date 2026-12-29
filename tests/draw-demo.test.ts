@@ -19,6 +19,7 @@ test("solo player draws, captions, likes and votes without waiting for other pla
   game.act("ready");
   let view = game.snapshot();
   assert.equal(view.phase, "captions");
+  assert.equal(view.deadline - view.startedAt - drawIntro("captions"), 60000);
   assert.notEqual(view.you, view.artist);
   assert.ok(game.drawings.get(view.artist!)!.length);
   assert.equal(game.drawings.get(view.you), drawing);
@@ -71,12 +72,15 @@ test("fixed perspectives keep individual drafts and the artist cannot submit a c
   game.perspective = game.players[0].id;
   game.act("caption", { text: "Моя версия" });
   game.perspective = game.players[2].id;
-  assert.throws(() => game.act("caption", { text: "моя версия" }));
+  assert.throws(() => game.act("caption", { text: "моя версия" }), /Добавь хотя бы одно слово или символ/);
+  assert.equal(game.snapshot().done, false);
   game.captionDrafts.set(game.you, "Ещё пишу");
   game.perspective = game.players[0].id;
   assert.equal(game.snapshot().done, true);
   game.perspective = game.players[2].id;
   assert.equal(game.captionDrafts.get(game.you), "Ещё пишу");
+  game.act("caption", { text: "Моя версия!" });
+  assert.equal(game.snapshot().done, true);
   game.next();
   game.perspective = artist!;
   game.act("vote", {

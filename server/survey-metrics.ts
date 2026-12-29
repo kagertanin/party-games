@@ -15,7 +15,7 @@ export type SurveyMetricEvent =
   | "result_view";
 
 const gameplayActions = [
-  "start", "add-team", "remove-team", "resize-team", "take-seat", "move-player", "kick-player", "shuffle-teams",
+  "start", "rename", "add-team", "remove-team", "resize-team", "take-seat", "move-player", "kick-player", "shuffle-teams",
   "select-pack", "question", "ready", "propose", "vote", "confirm", "award-answer", "next", "replay",
 ] as const satisfies readonly SurveyOnlineAction["type"][];
 const resultActions = ["open-team", "close-team", "open-title", "close-title"] as const;

@@ -202,6 +202,10 @@
   color: #7e2047;
 }
 
+.room-name-dialog form,
+.room-name-dialog label { display: grid; gap: .5rem; }
+
+.survey-app.room-name-dialog,
 .survey-app.survey-pack-dialog {
   display: block;
   width: min(37rem, calc(100% - 1rem));

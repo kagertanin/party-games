@@ -12,15 +12,17 @@ function player(x: number, z: number): Player {
     x, z, yaw: 0, pitch: 0, facing: 0, form: "", ammo: 6 };
 }
 
-test("holding space produces one modest jump, and hunters stay grounded", () => {
+test("both roles jump once on holding space, and hunters cannot boost in midair", () => {
   const hider = player(0, -32), hunter = { ...hider, hunter: true };
-  let peak = 0;
+  let peak = 0, hunterPeak = 0;
   for (let i = 0; i < 100; i++) {
     walk(hider, { ...idle, jump: 1 }, STEP_SECONDS);
-    walk(hunter, { ...idle, jump: 1 }, STEP_SECONDS);
+    walk(hunter, { ...idle, jump: i < 8 ? 1 : 2 }, STEP_SECONDS);
+    hunterPeak = Math.max(hunterPeak, hunter.y ?? 0);
     peak = Math.max(peak, hider.y ?? 0);
   }
   assert.ok(peak > 0.75 && peak < 0.85);
+  assert.equal(hunterPeak, peak);
   assert.equal(hider.y, 0);
   assert.equal(hunter.y ?? 0, 0);
 });

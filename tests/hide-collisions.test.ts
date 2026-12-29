@@ -6,7 +6,7 @@ import { matchMaker } from "@colyseus/core";
 import { Client, type Room } from "colyseus.js";
 import { startServer } from "../server/index.js";
 import { STEP_SECONDS } from "../shared/hide/movement.js";
-import { eye, fits, hiderColliders, models, walk, type Player, type Snapshot } from "./fixtures/hide-office.js";
+import { createWorld, eye, fits, hiderColliders, models, walk, type Player, type Snapshot } from "./fixtures/hide-office.js";
 import { LocalMotion } from "../src/hide/motion.js";
 
 const idle = { side: 0, forward: 0, yaw: 0, pitch: 0 };
@@ -130,4 +130,19 @@ test("office clients cannot walk or copy a larger disguise through another hider
   await until(() => views.get(neighbour)?.ack === 12);
   guest.send("use", { aim });
   await until(() => seen()?.form === "furniture_chair_desk");
+});
+
+test("a disguise rotates independently from its view and cannot swing through a wall or teammate", () => {
+  const p = { ...chair("sofa", 0), z: 0, form: "sofa", yaw: 0.9 };
+  const level = { boxes: [{ at: [0, -0.5, 0], size: [20, 1, 20], mat: "floor" },
+    { at: [0, 1, 0.65], size: [8, 2, 0.1], mat: "wall" }], props: [], spawns: { props: [], hunters: [] } };
+  const simpleWorld = createWorld(level, { sofa: { size: [4, 1, .4], offset: 0, length: 0, disguise: true } });
+  assert.equal(simpleWorld.turnDisguise(p, 1, []), false);
+  assert.equal(p.facing, 0);
+  p.z = -3;
+  const peer = { ...p, id: "peer", z: -2.51 };
+  assert.equal(simpleWorld.turnDisguise(p, 1, [peer]), false);
+  assert.equal(simpleWorld.turnDisguise(p, 1, []), true);
+  assert.equal(p.facing, Math.PI / 12);
+  assert.equal(p.yaw, .9);
 });
