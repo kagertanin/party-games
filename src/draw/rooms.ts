@@ -1,4 +1,4 @@
-import { roomForm, roomHeading, roomFooter, escape } from "../rooms/ui";
+import { roomForm, roomHeading, roomFooter, escape, editRoomName, renameButton } from "../rooms/ui";
 import {
   DRAW_MAX,
   DRAW_MIN,
@@ -105,9 +105,10 @@ export function mountDrawLobby(
 ) {
   let view = initial;
   let removing = "";
+  let nameDialog: HTMLDialogElement | undefined;
   let drawer: ReturnType<typeof mountCanvas> | undefined;
   root.innerHTML = `<main class="survey-wrap survey-online-lobby draw-portrait-room" aria-labelledby="survey-online-lobby-title">
-    ${roomHeading(initial.code, 1, DRAW_MAX, "")}
+    ${roomHeading(initial.code, 1, DRAW_MAX, "", renameButton())}
     <div class="portrait-workspace">
       <section class="portrait-studio risovach" hidden><h2>Нарисуй свою аватарку</h2>
         <div class="drawing-pad"></div></section>
@@ -186,7 +187,10 @@ export function mountDrawLobby(
       "button",
     );
     if (!b || b.disabled) return;
-    if (b.hasAttribute("data-manage") || b.hasAttribute("data-cancel")) {
+    if (b.dataset.roomAction === "rename") {
+      const me = view.players.find(player => player.id === view.you);
+      if (me) nameDialog = editRoomName(me.name, name => act("rename", { name }));
+    } else if (b.hasAttribute("data-manage") || b.hasAttribute("data-cancel")) {
       removing = b.dataset.manage ?? "";
       update(view);
     } else if (b.dataset.kick) {
@@ -224,6 +228,7 @@ export function mountDrawLobby(
     update,
     retryAvatar: () => drawer?.resume(),
     dispose(clear: boolean) {
+      nameDialog?.close();
       drawer?.dispose(clear);
       root.onclick = null;
     },

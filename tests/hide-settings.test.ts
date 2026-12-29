@@ -91,6 +91,7 @@ test("hunters keep their lives when shooting scenery and lose one for a copyable
   host.send("use", { aim: aimAtBench(host) });
   const afterMiss = await until(hider, v => v.players.find(p => p.id === host.sessionId)?.ammo === 0);
   assert.equal(afterMiss.phase, "hunt");
+  assert.equal(afterMiss.players.find(p => p.id === host.sessionId)?.alive, false);
   assert.equal(afterMiss.players.find(p => p.id === hunter.sessionId)?.ammo, 1);
   hunter.send("use", { aim: aimAtBench(hunter) });
   const done = await until(hider, v => v.phase === "results");

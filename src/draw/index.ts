@@ -90,6 +90,17 @@ export function mountDraw(app: HTMLElement) {
   const notify = (s: string) => {
     app.querySelector(".draw-notice")!.textContent = s;
   };
+  function reportActionProblem(message: string) {
+    const field = stage.querySelector<HTMLInputElement>('input[name="caption"]');
+    const issue = stage.querySelector<HTMLElement>("#caption-error");
+    if (view?.phase === "captions" && field && issue) {
+      issue.textContent = message;
+      field.setAttribute("aria-invalid", "true");
+      field.focus();
+    } else {
+      notify(message);
+    }
+  }
   const demoTools = app.querySelector<HTMLElement>("[data-demo-tools]")!;
   const perspective =
     demoTools.querySelector<HTMLSelectElement>("[data-perspective]")!;
@@ -143,7 +154,7 @@ export function mountDraw(app: HTMLElement) {
       demo.act(type, extra);
       refreshDemo();
     } catch (error) {
-      notify(
+      reportActionProblem(
         error instanceof Error
           ? error.message
           : "Не удалось выполнить действие.",
@@ -265,6 +276,10 @@ export function mountDraw(app: HTMLElement) {
       room.onMessage<DrawView>("view", (v) => {
         if (room !== socket) return;
         view = v;
+        if (v.phase === "lobby") {
+          const me = v.players.find(player => player.id === v.you);
+          if (me && read(nameKey) !== me.name) write(nameKey, me.name);
+        }
         clockOffset = v.now - Date.now();
         notify("");
         render(v);
@@ -275,7 +290,7 @@ export function mountDraw(app: HTMLElement) {
       });
       room.onMessage<string>("problem", (message) => {
         lobby?.retryAvatar();
-        notify(message);
+        reportActionProblem(message);
       });
       room.onLeave((code) => {
         if (socket !== room || voluntary) return;
@@ -444,18 +459,21 @@ export function mountDraw(app: HTMLElement) {
         const startClock = stage.querySelector<HTMLButtonElement>("[data-start-clock]");
         if (startClock) startClock.onclick = () => act("startClock");
         const artist = v.you === v.artist;
-        panel.innerHTML = `<h1>${artist ? "Твой рисунок" : "Придумай подпись"}</h1>${artist ? "<p>Другие игроки придумывают свои версии.</p>" : v.done ? "<p>Подпись принята. Скоро голосование.</p>" : `<p>Как бы звучала фраза к этому рисунку? Предложи версию, в которую поверят друзья.</p><form><label>Твоя версия<input name="caption" required maxlength="80" autocomplete="off"></label><button class="primary">Отправить</button></form>`}`;
+        panel.innerHTML = `<h1>${artist ? "Твой рисунок" : "Придумай подпись"}</h1>${artist ? "<p>Другие игроки придумывают свои версии.</p>" : v.done ? '<p class="caption-accepted">✓ Подпись принята. Скоро голосование.</p>' : `<p>Как бы звучала фраза к этому рисунку? Предложи версию, в которую поверят друзья.</p><form><label>Твоя версия<input name="caption" required maxlength="80" autocomplete="off" aria-describedby="caption-error"></label><p id="caption-error" role="alert"></p><button class="primary">Отправить</button></form>`}`;
         const form = panel.querySelector("form");
-        if (form && demo) {
+        if (form) {
           const input = form.elements.namedItem("caption") as HTMLInputElement;
-          input.value = demo.captionDrafts.get(v.you) ?? "";
-          input.oninput = () => demo!.captionDrafts.set(v.you, input.value);
-        }
-        if (form)
+          if (demo) input.value = demo.captionDrafts.get(v.you) ?? "";
+          input.oninput = () => {
+            demo?.captionDrafts.set(v.you, input.value);
+            form.querySelector("#caption-error")!.textContent = "";
+            input.removeAttribute("aria-invalid");
+          };
           form.onsubmit = (e) => {
             e.preventDefault();
-            act("caption", { text: new FormData(form).get("caption") });
+            act("caption", { text: input.value });
           };
+        }
       } else if (v.phase === "vote") {
         const choices = v.choices ?? [];
         const side = (items: typeof choices) =>

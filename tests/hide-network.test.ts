@@ -61,3 +61,70 @@ test("two clients agree on a completed walk when input is delayed and repeated",
   assert.equal(player(observed).z, player(done).z);
   assert.equal(observed.ack, 0, "each player receives only their own acknowledgement");
 });
+
+test("Hide lobby renames survive reconnect and disconnected seats can be kicked or skipped at start", { timeout: 10000 }, async (t) => {
+  const server = await startServer(0);
+  const address = server.transport.server!.address();
+  assert.ok(address && typeof address !== "string");
+  const api = new Client("http://127.0.0.1:" + address.port);
+  const rooms = new Set<Room>();
+  const views = new Map<Room, Snapshot>();
+  t.after(async () => {
+    await Promise.allSettled([...rooms].map(room => room.leave()));
+    await server.gracefullyShutdown(false);
+  });
+  function follow(room: Room) {
+    rooms.add(room);
+    room.onLeave(() => rooms.delete(room));
+    room.onMessage("view", (v: Snapshot) => views.set(room, v));
+    room.send("sync");
+    return room;
+  }
+  async function until(room: Room, check: (v: Snapshot) => boolean) {
+    for (let n = 0; n < 200; n++) {
+      const v = views.get(room);
+      if (v && check(v)) return v;
+      await wait(10);
+    }
+    assert.fail("No expected Hide lobby snapshot");
+  }
+
+  const host = follow(await api.create("hide", { name: "Шам" }));
+  const guest = follow(await api.joinById(host.roomId, { name: "Шам" }));
+  await until(guest, v => v.players.length === 2);
+  guest.send("kick", { id: host.sessionId });
+  host.send("rename", { name: "Ведущий Шам" });
+  guest.send("rename", { name: "Второй Шам", id: host.sessionId });
+  const names = await until(host, v => v.players.some(p => p.name === "Второй Шам")
+    && v.players.some(p => p.name === "Ведущий Шам"));
+  assert.equal(names.host, host.sessionId);
+  assert.equal(names.players.find(p => p.id === guest.sessionId)?.hunter, false);
+
+  async function disconnect(room: Room) {
+    const token = room.reconnectionToken;
+    room.connection.close();
+    await until(host, v => v.players.some(p => p.id === room.sessionId && !p.online));
+    return token;
+  }
+  const back = follow(await api.reconnect(await disconnect(guest)));
+  await until(back, v => v.players.some(p => p.id === guest.sessionId && p.name === "Второй Шам" && p.online));
+
+  const absent = follow(await api.joinById(host.roomId, { name: "Отключён" }));
+  const removedToken = await disconnect(absent);
+  host.send("kick", { id: absent.sessionId });
+  await until(host, v => !v.players.some(p => p.id === absent.sessionId));
+  await assert.rejects(api.reconnect(removedToken));
+
+  const online = follow(await api.joinById(host.roomId));
+  const expelled = new Promise<number>(resolve => online.onLeave(resolve));
+  host.send("kick", { id: online.sessionId });
+  assert.equal(await expelled, 4005);
+
+  const late = follow(await api.joinById(host.roomId));
+  const skippedToken = await disconnect(late);
+  host.send("start");
+  const started = await until(back, v => v.phase === "hide");
+  assert.equal(started.players.length, 2);
+  assert.equal(started.players.find(p => p.id === back.sessionId)?.name, "Второй Шам");
+  await assert.rejects(api.reconnect(skippedToken));
+});

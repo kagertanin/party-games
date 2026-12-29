@@ -15,12 +15,14 @@ import {
   type Input,
 } from "../../shared/hide/world";
 
-import type { MapId } from "../../shared/hide/maps";
+import { mapModelSets, type MapId } from "../../shared/hide/maps";
 import { sceneryPalette, lightScene } from "./scenery";
 import type { MoveBatch } from "../../shared/hide/movement";
 import { FoundEffect, ShotEffects, foundView, pistolArm } from "./shots";
 import { revealDuration, type Shot } from "../../shared/hide/shot";
 import { LocalMotion, RemoteMotion } from "./motion";
+import { createNameTag } from "./name-tag";
+import { visibleName } from "./spectator";
 
 export async function createScene(
   canvas: HTMLCanvasElement,
@@ -34,14 +36,15 @@ export async function createScene(
   const { level, models, eye, target, cameraDistance } = world;
   const templates = new Map<string, T.Object3D>();
   const data = await fetch(
-    new URL(`../../shared/hide/${mapId}-models.bin`, import.meta.url), { signal },
+    new URL(`../../shared/hide/${mapModelSets[mapId]}-models.bin`, import.meta.url), { signal },
   ).then((r) => {
     if (!r.ok) throw Error("Модели карты не загрузились");
     return r.arrayBuffer();
   });
   const loader = new GLTFLoader();
   await Promise.all(
-    Object.entries(models).map(async ([key, meta]) => {
+    Array.from(new Set(level.props.map(prop => prop.id)), async key => {
+      const meta = models[key];
       const { scene: g } = await loader.parseAsync(
         data.slice(meta.offset, meta.offset + meta.length),
         "",
@@ -225,6 +228,15 @@ export async function createScene(
     phase = "",
     renderedTime = 0;
   let jumpPress = 0;
+  let watching = "";
+  let skipReveal = false;
+  let showingTarget = false;
+  let canCopy = false;
+  let nextGuideCheck = 0;
+  let suggestedProp = -1;
+  const guide = new T.LineSegments(new T.EdgesGeometry(boxGeo), new T.LineBasicMaterial({ color: 0xffc452 }));
+  guide.visible = false;
+  scene.add(guide);
   let boomLength = cameraBoom;
   let lastCameraFrame = 0;
   const reticle = canvas.parentElement!.querySelector<HTMLElement>(".hide-aim")!;
@@ -233,7 +245,7 @@ export async function createScene(
   let prediction: LocalMotion | undefined;
   const remotes = new RemoteMotion();
   type Actor = {
-    obj: T.Group; form: string; weapon?: ReturnType<typeof pistolArm>; found?: FoundEffect;
+    obj: T.Group; form: string; name: string; tag: ReturnType<typeof createNameTag>; weapon?: ReturnType<typeof pistolArm>; found?: FoundEffect;
   };
   const actors = new Map<string, Actor>();
   let revealView: ReturnType<typeof foundView> | undefined;
@@ -277,7 +289,7 @@ export async function createScene(
     use(input(), renderedTime || view?.now || 0);
   }
   function jump(now = performance.now()) {
-    if (!prediction || self?.hunter) return;
+    if (!prediction) return;
     sample(now);
     jumpPress++;
     flush();
@@ -318,7 +330,7 @@ export async function createScene(
       sample(e.timeStamp);
       keys.add(e.code);
     }
-    if (e.code === "Space" && !self?.hunter) {
+    if (e.code === "Space") {
       e.preventDefault();
       jump(e.timeStamp);
     }
@@ -331,7 +343,7 @@ export async function createScene(
     flush();
   }, { signal });
   canvas.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || matchMedia("(pointer:coarse)").matches) return;
+    if (!prediction || e.button !== 0 || matchMedia("(pointer:coarse)").matches) return;
     pointerClickAt = e.timeStamp;
     if (document.pointerLockElement !== canvas) {
       canvas.requestPointerLock()?.catch(() => {});
@@ -361,6 +373,8 @@ export async function createScene(
     if (!me) return;
     if (v.phase === "lobby" && phase !== "lobby") audio.reset();
     if (me.alive) {
+      watching = "";
+      skipReveal = false;
       revealView = undefined;
       lastHit = undefined;
     }
@@ -401,9 +415,13 @@ export async function createScene(
     }
     renderedTime = remotes.at(now);
     const serverNow = view.now + now - receivedAt;
-    const watchHunter = !self.alive && phase === "hunt" && serverNow - (self.foundAt ?? 0) > revealDuration + 900;
-    const hunter = watchHunter && view.players.find(p => p.hunter);
-    const follow = hunter ? remotes.pose(hunter, renderedTime) : self;
+    const canWatch = !self.alive && phase === "hunt" &&
+      (skipReveal || self.hunter || serverNow - (self.foundAt ?? 0) >= revealDuration);
+    const watched = canWatch && view.players.find(p => p.id === watching && p.alive && p.online);
+    showingTarget = Boolean(watched);
+    const follow = watched ? remotes.pose(watched, renderedTime) : self;
+    guide.visible = false;
+    canCopy = false;
     const angle = follow === self ? yaw : follow.yaw,
       tilt = follow === self ? pitch : follow.pitch;
     camera.rotation.set(tilt, angle, 0, "YXZ");
@@ -439,6 +457,33 @@ export async function createScene(
         .addScaledVector(offset, -cameraBoom);
       camera.lookAt(aimPoint);
       const aim = target({ ...follow, yaw: angle, pitch: tilt }, [], copyRange);
+      canCopy = self.alive && aim.prop >= 0 && models[level.props[aim.prop].id].disguise;
+      if (self.alive && !self.form) {
+        if (now >= nextGuideCheck) {
+          nextGuideCheck = now + 240;
+          suggestedProp = -1;
+          let nearest = copyRange;
+          for (const [index, prop] of level.props.entries()) {
+            const meta = models[prop.id];
+            const dx = prop.at[0] - self.x, dz = prop.at[2] - self.z;
+            const horizontal = Math.hypot(dx, dz);
+            if (!meta.disguise || horizontal >= nearest) continue;
+            const dy = prop.at[1] + meta.size[1] / 2 - eye(self);
+            const towards = { ...self, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, horizontal) };
+            if (target(towards, [], copyRange).prop !== index) continue;
+            nearest = horizontal;
+            suggestedProp = index;
+          }
+        }
+        const marked = level.props[canCopy ? aim.prop : suggestedProp];
+        if (marked) {
+          const [w, h, d] = models[marked.id].size;
+          guide.position.set(marked.at[0], marked.at[1] + h / 2, marked.at[2]);
+          guide.scale.set(w + .035, h + .035, d + .035);
+          guide.rotation.y = (marked.yaw ?? 0) * rad;
+          guide.visible = true;
+        }
+      }
       if (aim.prop >= 0) {
         camera.updateMatrixWorld();
         aimPoint.fromArray(at).addScaledVector(viewDirection, aim.distance).project(camera);
@@ -451,19 +496,22 @@ export async function createScene(
     } else if (reticle.style.translate) {
       reticle.style.translate = "";
     }
+    reticle.classList.toggle("copyable", canCopy);
     audio.listener(follow.x, eye(follow), follow.z, camera.rotation.y, camera.rotation.x);
     for (const [key, a] of actors)
       if (!view.players.some((p) => p.id === key)) {
         a.found?.dispose();
+        a.tag.dispose();
         scene.remove(a.obj);
         actors.delete(key);
       }
     for (const p of view.players) {
       let a = actors.get(p.id);
-      const visual = p.form ? disguiseKey(p.form, p.facing) : "";
-      if (!a || a.form !== visual || Boolean(a.weapon) !== p.hunter) {
+      const visual = p.form ? disguiseKey(p.form, p.copiedFacing ?? p.facing) : "";
+      if (!a || a.form !== visual || a.name !== p.name || Boolean(a.weapon) !== p.hunter) {
         if (a) {
           a.found?.dispose();
+          a.tag.dispose();
           scene.remove(a.obj);
         }
         const obj = new T.Group();
@@ -473,7 +521,10 @@ export async function createScene(
           weapon.arm.position.set(0.26, 1.22, 0);
           obj.add(weapon.arm);
         }
-        a = { obj, form: visual, weapon };
+        const tag = createNameTag(p.name);
+        tag.sprite.position.y = (models[p.form]?.size[1] ?? 1.72) + .08;
+        obj.add(tag.sprite);
+        a = { obj, form: visual, name: p.name, tag, weapon };
         actors.set(p.id, a);
         scene.add(obj);
       }
@@ -482,7 +533,8 @@ export async function createScene(
       a.obj.position.set(local.x, local.y ?? 0, local.z);
       a.obj.rotation.y = local.hunter ? local.yaw : local.facing;
       if (a.weapon) a.weapon.arm.rotation.x = local.pitch + 0.14 * kick(p.id);
-      if (!p.alive) {
+      a.tag.sprite.visible = visibleName(watched ? follow : self, p) && (p.id !== id || !self.alive);
+      if (!p.alive && !p.hunter) {
         a.found ??= new FoundEffect(a.obj, models[p.form]?.size[1] ?? 1.72);
         a.found.update(serverNow - (p.foundAt ?? 0));
       } else if (a.found) {
@@ -490,11 +542,11 @@ export async function createScene(
         a.found = undefined;
       }
       a.obj.visible =
-        !(follow.hunter && follow.id === p.id) &&
+        !(p.hunter && !p.alive) && !(follow.hunter && follow.id === p.id) &&
         !(
-          p.id === id && p.alive &&
+          p.id === follow.id && p.alive &&
           !p.hunter &&
-          camera.position.distanceTo(new T.Vector3(self.x, eye(self), self.z)) <
+          camera.position.distanceTo(new T.Vector3(follow.x, eye(follow), follow.z)) <
             0.45
         );
     }
@@ -503,7 +555,12 @@ export async function createScene(
   }
   signal.addEventListener("abort", () => {
     cancelAnimationFrame(frameId);
-    for (const actor of actors.values()) actor.found?.dispose();
+    for (const actor of actors.values()) {
+      actor.found?.dispose();
+      actor.tag.dispose();
+    }
+    guide.geometry.dispose();
+    guide.material.dispose();
     // Free every uploaded level buffer, including disguises used earlier in the round.
     const geometries = new Set<T.BufferGeometry>();
     const materials = new Set<T.Material>();
@@ -524,6 +581,13 @@ export async function createScene(
   return {
     cry: (point: Point) => audio.cry(point),
     jump,
+    watch: (target: string, immediately = false) => {
+      if (watching !== target) lastCameraFrame = 0;
+      watching = target;
+      if (immediately) skipReveal = true;
+    },
+    canCopy: () => canCopy,
+    isWatching: () => showingTarget,
     update,
     shot,
     joystick: (x: number, y: number, now: number) => {

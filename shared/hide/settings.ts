@@ -1,3 +1,5 @@
+export const HIDE_KICKED = 4005;
+
 export interface HideSettings {
   hideSeconds: number;
   huntSeconds: number;

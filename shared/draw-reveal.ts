@@ -138,9 +138,20 @@ export function heartCounts(hearts: Map<string, Set<string>>) {
 
 export const normalizeCaption = (s: string) =>
   s
+    .normalize("NFC")
     .toLocaleLowerCase("ru")
     .replace(/ё/g, "е")
-    .replace(/[^\p{L}\p{N}]/gu, "");
+    .replace(/[\s\p{Cf}\uFE0E\uFE0F]+/gu, "");
+
+export function validateCaption(value: unknown, prompt: string, captions: Iterable<string>) {
+  const text = typeof value === "string" ? value.trim() : "";
+  const key = normalizeCaption(text);
+  if (!/[\p{L}\p{N}]/u.test(key) || text.length > 80)
+    throw Error("Введи подпись до 80 знаков.");
+  if ([prompt, ...captions].some((other) => normalizeCaption(other) === key))
+    throw Error("Такая подпись уже есть. Добавь хотя бы одно слово или символ.");
+  return text;
+}
 
 export function applyRevealFrame(
   frame: RevealFrame,

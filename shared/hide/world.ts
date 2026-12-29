@@ -27,6 +27,8 @@ export interface Player {
   yaw: number;
   pitch: number;
   facing: number;
+  /** Orientation of the scenery model when copied, used for baked shading. */
+  copiedFacing?: number;
   form: string;
   /** Remaining hunter lives; keep the original field name on the wire. */
   ammo: number;
@@ -170,7 +172,7 @@ export function createWorld(level: MapLevel, models: ModelCatalogue) {
     return bounds([p.x, (p.y ?? 0) + s[1] / 2, p.z], s, facing, -2);
   }
   // Human movement has a fixed footprint, independent of where the camera looks.
-  // Props use the orientation copied from the office model.
+  // Props use their current orientation, independent of camera movement.
   function hiderBody(p: Player) {
     return body(p, p.form ? p.facing : 0);
   }
@@ -201,7 +203,7 @@ export function createWorld(level: MapLevel, models: ModelCatalogue) {
     for (let i = 0; i < steps; i++) {
       if (dx) stride(p, p.x + dx, p.z, others);
       if (dz) stride(p, p.x, p.z + dz, others);
-      if (dt > 0 && (!p.hunter || (p.y ?? 0) !== groundHeight(p.x, p.z)))
+      if (dt > 0)
         stepHeight(p, input, dt, others);
     }
   }
@@ -264,12 +266,15 @@ export function createWorld(level: MapLevel, models: ModelCatalogue) {
   function stepHeight(p: Player, input: Input, dt: number, others: Bounds[]) {
     const feet = p.y ?? 0;
     let speed = p.vy ?? 0;
-    if (!p.hunter && (input.jump ?? 0) > (p.lastJump ?? 0)) {
+    const floor = groundHeight(p.x, p.z);
+    if ((input.jump ?? 0) > (p.lastJump ?? 0)) {
       p.lastJump = input.jump;
-      speed = jumpSpeed;
+      // Hunters can take off from the floor or from furniture under their feet.
+      const supported = !p.hunter || feet === floor || speed === 0 && near(p.x, p.z).some(o =>
+        Math.abs(feet - (o.y + o.h)) <= contactEpsilon && overlapsFootprint(p.x, p.z, footprintRadius(p), o));
+      if (supported) speed = jumpSpeed;
     }
     // Ground-level horizontal movement is the most common case.
-    const floor = groundHeight(p.x, p.z);
     if (feet === floor && speed === 0) return;
     const height = models[p.form]?.size[1] ?? 1.72;
     const radius = footprintRadius(p);
@@ -301,6 +306,17 @@ export function createWorld(level: MapLevel, models: ModelCatalogue) {
       overlapsFootprint(x, z, radius, o))) return false;
     return !overlapsHider(p, x, feet, z, others);
   }
+  function turnDisguise(p: Player, step: number, players: Iterable<Player>) {
+    if (!p.form || p.hunter || (step !== 1 && step !== -1)) return false;
+    const angle = p.facing + step * 15 * rad;
+    const next = { ...p, facing: Math.atan2(Math.sin(angle), Math.cos(angle)) };
+    const solid = near(p.x, p.z);
+    // Check the oriented body, including the long ends of tables and sofas.
+    if (overlapsHider(next, p.x, p.y ?? 0, p.z, solid) ||
+        overlapsHider(next, p.x, p.y ?? 0, p.z, hiderColliders(p, players))) return false;
+    p.facing = next.facing;
+    return true;
+  }
   function target(p: Player, players: Player[] = [], range = Infinity) {
     const at = [p.x, eye(p), p.z],
       dir = direction(p.yaw, p.pitch);
@@ -326,7 +342,7 @@ export function createWorld(level: MapLevel, models: ModelCatalogue) {
     }
     return { distance, prop, id };
   }
-  return { level, models, obstacles, cameraDistance, eye, body, walk, fits, target, hiderColliders, overlapsHider };
+  return { level, models, obstacles, cameraDistance, eye, body, walk, fits, target, hiderColliders, overlapsHider, turnDisguise };
 }
 
 export type HideWorld = ReturnType<typeof createWorld>;

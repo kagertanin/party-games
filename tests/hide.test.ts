@@ -121,6 +121,12 @@ test(
     await until(hider, (s) =>
       s.players.some((p) => p.form === "furniture_trashcan"),
     );
+    const beforeTurn = states.get(hider)!.players.find(p => p.id === hider.sessionId)!.facing;
+    hider.send("rotate", 1);
+    const rotated = await until(hider, s =>
+      s.players.find(p => p.id === hider.sessionId)!.facing !== beforeTurn);
+    const afterTurn = rotated.players.find(p => p.id === hider.sessionId)!.facing;
+    assert.ok(Math.abs(Math.sin(afterTurn - beforeTurn) - Math.sin(Math.PI / 12)) < 1e-8);
     // Shorten the wall clock and stage a clear line of sight in this test process only.
     const game = matchMaker.getLocalRoomById(host.roomId) as unknown as {
       until: number;
@@ -129,6 +135,7 @@ test(
     game.until = Date.now();
     const hunt = await until(host, (s) => s.phase === "hunt");
     assert.ok(hunt.until - hunt.now > 299000);
+    assert.equal(hunt.players.find(p => p.id === hider.sessionId)!.facing, afterTurn);
     const hunter = game.players.get(host.sessionId)!,
       hiddenPlayer = game.players.get(hider.sessionId)!;
     hunter.x = 0;

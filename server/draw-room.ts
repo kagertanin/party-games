@@ -1,5 +1,5 @@
 import {
-  normalizeCaption,
+  validateCaption,
   prepareReveal,
   setHeart,
   heartCounts,
@@ -21,6 +21,7 @@ import {
   type DrawPlayer,
 } from "../shared/draw.js";
 import { pictureSlot } from "./draw-images.js";
+import { nameError, normalizePlayerName } from "../shared/player-name.js";
 import { prompts } from "./draw-prompts.js";
 
 function shuffle<T>(values: T[]) {
@@ -258,8 +259,15 @@ export class DrawRoom extends Room {
       choice?: unknown;
       likes?: unknown;
       member?: unknown;
+      name?: unknown;
     },
   ) {
+    if (this.phase === "lobby" && msg.type === "rename") {
+      const name = normalizePlayerName(msg.name);
+      if (!name) throw Error(nameError);
+      this.members.get(id)!.name = name;
+      return;
+    }
     if (this.phase === "lobby" && msg.type === "avatar") {
       const slot = this.avatars.get(id)!;
       if (!slot.exists()) throw Error("Сначала нарисуй и отправь аватарку.");
@@ -318,17 +326,7 @@ export class DrawRoom extends Room {
       id !== this.artist &&
       !this.captions.has(id)
     ) {
-      const text = typeof msg.text === "string" ? msg.text.trim() : "";
-      const key = normalizeCaption(text);
-      if (!key || text.length > 80)
-        throw Error("Введите подпись до 80 знаков.");
-      if (
-        [
-          this.pictures.get(this.artist)!.prompt,
-          ...this.captions.values(),
-        ].some((s) => normalizeCaption(s) === key)
-      )
-        throw Error("Такой вариант уже есть. Попробуйте другую подпись.");
+      const text = validateCaption(msg.text, this.pictures.get(this.artist)!.prompt, this.captions.values());
       this.captions.set(id, text);
       return;
     }

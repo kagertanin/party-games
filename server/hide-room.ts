@@ -13,7 +13,8 @@ import { roomWorld, roundSpawn } from "./hide-worlds.js";
 import { shotPath } from "../shared/hide/shot.js";
 import { MAX_BATCH_STEPS, STEP_SECONDS } from "../shared/hide/movement.js";
 
-import { defaultHideSettings, isHideSetting, validSetting } from "../shared/hide/settings.js";
+import { nameError, normalizePlayerName } from "../shared/player-name.js";
+import { HIDE_KICKED, defaultHideSettings, isHideSetting, validSetting } from "../shared/hide/settings.js";
 
 const activeCodes = new Set<string>();
 
@@ -39,6 +40,7 @@ const clamp = (n: number, min: number, max: number) =>
 export class HideRoom extends Room {
   maxClients = 12;
   private players = new Map<string, Player>();
+  private reservations = new Map<string, ReturnType<Room["allowReconnection"]>>();
   private inputs = new Map<string, Input>();
   private streams = new Map<string, InputStream>();
   private shotAt = new Map<string, number>();
@@ -60,6 +62,21 @@ export class HideRoom extends Room {
     this.roomId = code;
     activeCodes.add(code);
     this.onMessage("sync", (c) => this.sendView(c));
+    this.onMessage("rename", (client, message) => {
+      const member = this.players.get(client.sessionId);
+      if (this.phase !== "lobby" || !member?.online) return;
+      const name = normalizePlayerName(message?.name);
+      if (!name) return client.send("feedback", nameError);
+      member.name = name;
+      this.publish();
+    });
+    this.onMessage("kick", (client, message) => {
+      if (this.phase !== "lobby" || client.sessionId !== this.host || message?.id === this.host) return;
+      if (typeof message?.id !== "string" || !this.players.has(message.id)) return;
+      this.removePlayer(message.id);
+      this.clients.find(other => other.sessionId === message.id)?.leave(HIDE_KICKED);
+      this.publish();
+    });
     this.onMessage("map", (client, choice) => {
       if (this.phase !== "lobby" || client.sessionId !== this.host || !isMapId(choice?.id)) return;
       this.mapId = choice.id;
@@ -82,14 +99,16 @@ export class HideRoom extends Room {
     });
     this.onMessage("start", (c) => {
       if (this.host !== c.sessionId || this.phase !== "lobby") return;
-      const all = [...this.players.values()];
+      const all = [...this.players.values()].filter(p => p.online);
       if (
-        all.some((p) => !p.online) ||
         !all.some((p) => p.hunter) ||
         !all.some((p) => !p.hunter)
       )
         return;
       void this.lock();
+      for (const member of this.players.values()) {
+        if (!member.online) this.removePlayer(member.id);
+      }
       let hunters = 0,
         hiders = 0;
       const placed: Player[] = [];
@@ -170,6 +189,12 @@ export class HideRoom extends Room {
       // retires the skipped samples too; an old key press cannot run for seconds.
       if (stream.queue.length > 18) stream.queue.splice(0, stream.queue.length - 18);
     });
+    this.onMessage("rotate", (client, step) => {
+      const p = this.players.get(client.sessionId);
+      if (!p || !this.active(p) || p.hunter || !p.form || (step !== 1 && step !== -1)) return;
+      if (!this.world.turnDisguise(p, step, this.players.values()))
+        client.send("feedback", "Для поворота отойдите от препятствия");
+    });
     this.onMessage("use", (c, v) => {
       const p = this.players.get(c.sessionId);
       if (!p || !this.active(p)) return;
@@ -199,6 +224,10 @@ export class HideRoom extends Room {
           feedback = "Найден игрок!";
         } else if (wrongProp) {
           p.ammo--;
+          if (!p.ammo) {
+            p.alive = false;
+            p.foundAt = now;
+          }
           feedback = "Обычный предмет · −1 жизнь";
         }
         const shot = shotPath(p, ray.distance, found ? ray.id : "", this.world.eye(p));
@@ -211,8 +240,11 @@ export class HideRoom extends Room {
         if (t.prop < 0)
           return c.send("feedback", "Подойдите и наведитесь на предмет");
         const prop = this.world.level.props[t.prop];
-        const next = { ...p, form: prop.id, facing: (prop.yaw ?? 0) * rad };
-        if (!this.world.models[prop.id].disguise || !this.world.fits(next, p.x, p.z, this.world.hiderColliders(next, this.players.values())))
+        if (!this.world.models[prop.id].disguise)
+          return c.send("feedback", "Этот предмет нельзя скопировать. Наведитесь на другой.");
+        const facing = (prop.yaw ?? 0) * rad;
+        const next = { ...p, form: prop.id, facing, copiedFacing: facing };
+        if (!this.world.fits(next, p.x, p.z, this.world.hiderColliders(next, this.players.values())))
           return c.send("feedback", "Для этого облика нужно другое место");
         Object.assign(p, next);
         c.send("feedback", "Облик скопирован");
@@ -225,6 +257,7 @@ export class HideRoom extends Room {
     activeCodes.delete(this.roomId);
   }
   onJoin(c: Client, opts: { name?: unknown }) {
+    if (this.phase !== "lobby") throw Error("Раунд уже начался.");
     const id = c.sessionId;
     const hunter = this.players.size === 0;
     this.players.set(id, {
@@ -246,36 +279,57 @@ export class HideRoom extends Room {
     });
     this.inputs.set(id, idle());
     this.streams.set(id, inputStream());
-    if (!this.host) this.host = id;
+    if (!this.players.get(this.host)?.online) this.host = id;
     this.publish();
   }
   async onLeave(c: Client, consented: boolean) {
     const p = this.players.get(c.sessionId);
     if (!p) return;
     p.online = false;
+    if (this.phase === "lobby" && this.host === p.id) {
+      this.host = [...this.players.values()].find(other => other.online)?.id ?? p.id;
+    }
     const stream = this.streams.get(p.id)!;
     stream.queue.length = 0;
     stream.ack = stream.received;
     stream.credit = 0;
     this.inputs.set(p.id, { ...idle(), yaw: p.yaw, pitch: p.pitch });
     this.publish();
-    if (!consented)
+    if (!consented) {
+      const reservation = this.allowReconnection(c, "manual");
+      this.reservations.set(p.id, reservation);
+      const expiry = setTimeout(() => reservation.reject(new Error("Место освободилось.")), 90000);
       try {
-        await this.allowReconnection(c, 90);
+        const resumed = await reservation;
+        if (this.players.get(p.id) !== p) {
+          resumed.leave(HIDE_KICKED);
+          return;
+        }
         p.online = true;
+        if (!this.players.get(this.host)?.online) this.host = p.id;
         this.publish();
         return;
-      } catch {}
-    this.players.delete(p.id);
-    this.inputs.delete(p.id);
-    this.streams.delete(p.id);
-    if (this.host === p.id)
-      this.host =
-        [...this.players.values()].find((o) => o.online)?.id ??
-        this.players.keys().next().value ??
-        "";
+      } catch {
+        if (this.players.get(p.id) !== p) return;
+      } finally {
+        clearTimeout(expiry);
+        if (this.reservations.get(p.id) === reservation) this.reservations.delete(p.id);
+      }
+    }
+    this.removePlayer(p.id);
     this.checkEnd();
     this.publish();
+  }
+  private removePlayer(id: string) {
+    this.players.delete(id);
+    this.inputs.delete(id);
+    this.streams.delete(id);
+    this.shotAt.delete(id);
+    this.tauntAt.delete(id);
+    this.reservations.get(id)?.reject(new Error("Место освободилось."));
+    if (this.host === id) {
+      this.host = [...this.players.values()].find(p => p.online)?.id ?? this.players.keys().next().value ?? "";
+    }
   }
   private active(p: Player) {
     return (

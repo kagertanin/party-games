@@ -85,6 +85,7 @@ export type SurveyResultsInteraction =
   | { kind: "open-title" | "close-title"; title: SurveyTitle["id"] };
 
 export type SurveyOnlineAction =
+  | { type: "rename"; name: string }
   | { type: "start" }
   | { type: "add-team" }
   | { type: "remove-team"; team: number }
