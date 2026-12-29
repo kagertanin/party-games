@@ -2,6 +2,7 @@ export const DRAW_ROOM = "risovach";
 export const DRAW_MIN = 3;
 export const DRAW_MAX = 12;
 export const DRAW_KICKED = 4005;
+export const DRAW_PICTURE_WAIT = 12_000;
 // Includes fading out the previous screen, lettering in, the hold and lettering out.
 export function drawIntro(phase: Phase) {
   return phase === "drawing" ? 4000 : phase === "lobby" ? 0 : 2700;
@@ -67,6 +68,8 @@ export interface DrawView {
   upload?: string;
   avatarUpload?: string;
   picture?: string;
+  pictureFallback?: boolean;
+  loadingPlayers?: string[];
   artist?: string;
   choices?: Choice[];
   liked?: string[];

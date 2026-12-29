@@ -4,6 +4,7 @@ import {
   drawIntro,
   DRAW_TIMES,
   DRAW_KICKED,
+  DRAW_PICTURE_WAIT,
   DRAW_ROOM,
   type DrawView,
 } from "../../shared/draw";
@@ -12,6 +13,7 @@ import { mountCanvas, paintStrokes } from "./canvas";
 import { escape as esc } from "../rooms/ui";
 import { openDrawForm, mountDrawLobby } from "./rooms";
 import { drawServerUrl } from "./avatar";
+import { loadPicture } from "./picture";
 import { finale } from "./finale";
 import { mountReveal } from "./reveal";
 import { songbird } from "./art/songbird";
@@ -49,6 +51,8 @@ export function mountDraw(app: HTMLElement) {
   let socket: Room | undefined;
   let demo: DrawDemo | undefined;
   const demoImages = new Map<string, string>();
+  let drawing: ReturnType<typeof loadPicture> | undefined;
+  let confirmedPicture: string | undefined;
   let view: DrawView | undefined;
   let drawer: ReturnType<typeof mountCanvas> | undefined;
   let clockOffset = 0;
@@ -147,6 +151,8 @@ export function mountDraw(app: HTMLElement) {
     }
   };
   function entrance() {
+    drawing?.dispose();
+    drawing = undefined;
     lobby?.dispose(true);
     lobby = undefined;
     pageKey = "";
@@ -240,6 +246,12 @@ export function mountDraw(app: HTMLElement) {
     try {
       const room = await open();
       socket = room;
+      confirmedPicture = undefined;
+      // A backup requested on the previous socket may never arrive.
+      if (drawing && !drawing.ready) {
+        drawing.dispose();
+        drawing = undefined;
+      }
       retry = 0;
       voluntary = false;
       pageKey = "";
@@ -251,10 +263,15 @@ export function mountDraw(app: HTMLElement) {
       url.searchParams.set("room", room.roomId);
       history.replaceState(null, "", url);
       room.onMessage<DrawView>("view", (v) => {
+        if (room !== socket) return;
         view = v;
         clockOffset = v.now - Date.now();
         notify("");
         render(v);
+      });
+      room.onMessage<{ path: string; bytes: Uint8Array }>("picture", (copy) => {
+        if (room === socket && drawing?.path === copy.path)
+          drawing.receive(copy.bytes);
       });
       room.onMessage<string>("problem", (message) => {
         lobby?.retryAvatar();
@@ -275,7 +292,7 @@ export function mountDraw(app: HTMLElement) {
         notify("Соединение прервалось. Возвращаемся в комнату…");
         scheduleReconnect();
       });
-      room.send("sync");
+      room.send("sync", { pictureGate: true });
     } catch (error) {
       if (!resuming) {
         notify("");
@@ -328,25 +345,49 @@ export function mountDraw(app: HTMLElement) {
     location.href = "?game=draw";
   };
   function bar(v: DrawView, label: string) {
-    return `<div class="draw-bar"><strong>${label}</strong><span data-progress></span><b class="draw-clock" aria-label="Оставшееся время"></b></div>`;
+    const override = v.phase === "captions" && !demo
+      ? '<button type="button" data-start-clock hidden>Начать отсчёт</button>' : "";
+    return `<div class="draw-bar"><strong>${label}</strong><span data-progress></span>${override}<b class="draw-clock" aria-label="Оставшееся время"></b></div>`;
+  }
+  function preparePicture(v: DrawView) {
+    if (drawing?.path !== v.picture) {
+      drawing?.dispose();
+      confirmedPicture = undefined;
+      drawing = undefined;
+      if (v.picture) {
+        drawing = loadPicture(
+          v.picture,
+          http,
+          path => {
+            if (view?.pictureFallback) socket?.send("picture", path);
+          },
+          () => {
+            if (view) render(view);
+          },
+        );
+      }
+    }
+    if (drawing?.ready && socket && v.phase === "captions" &&
+        !v.deadline && confirmedPicture !== drawing.path) {
+      confirmedPicture = drawing.path;
+      socket.send("pictureReady", drawing.path);
+    }
   }
   function picture(v: DrawView) {
     if (!v.picture)
       return '<div class="draw-picture blank">Холст остался пустым</div>';
-    let source = http + v.picture;
-    if (demo) {
-      if (!demoImages.has(v.picture)) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 640;
-        canvas.height = 480;
-        paintStrokes(canvas.getContext("2d")!, demo.drawings.get(v.picture)!);
-        demoImages.set(v.picture, canvas.toDataURL("image/png"));
-      }
-      source = demoImages.get(v.picture)!;
+    if (!demo) return '<div data-drawing></div>';
+    if (!demoImages.has(v.picture)) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 480;
+      paintStrokes(canvas.getContext("2d")!, demo.drawings.get(v.picture)!);
+      demoImages.set(v.picture, canvas.toDataURL("image/png"));
     }
-    return `<img class="draw-picture" alt="Рисунок игрока" src="${esc(source)}">`;
+    return `<img class="draw-picture" alt="Рисунок игрока" src="${esc(demoImages.get(v.picture)!)}">`;
   }
   function render(v: DrawView) {
+    if (!demo) preparePicture(v);
     if (inTransition(v)) return;
     header.hidden = false;
     app.classList.remove("is-landing");
@@ -400,6 +441,8 @@ export function mountDraw(app: HTMLElement) {
           bar(v, `Подписи · Рисунок ${v.turn + 1} из ${v.total}`) +
           `<div class="draw-spread"><div class="draw-sheet">${picture(v)}</div><div class="draw-panel responses"></div></div>`;
         const panel = stage.querySelector(".responses")!;
+        const startClock = stage.querySelector<HTMLButtonElement>("[data-start-clock]");
+        if (startClock) startClock.onclick = () => act("startClock");
         const artist = v.you === v.artist;
         panel.innerHTML = `<h1>${artist ? "Твой рисунок" : "Придумай подпись"}</h1>${artist ? "<p>Другие игроки придумывают свои версии.</p>" : v.done ? "<p>Подпись принята. Скоро голосование.</p>" : `<p>Как бы звучала фраза к этому рисунку? Предложи версию, в которую поверят друзья.</p><form><label>Твоя версия<input name="caption" required maxlength="80" autocomplete="off"></label><button class="primary">Отправить</button></form>`}`;
         const form = panel.querySelector("form");
@@ -451,8 +494,15 @@ export function mountDraw(app: HTMLElement) {
           .querySelector("button")
           ?.addEventListener("click", () => act("again"));
       }
+      if (drawing) stage.querySelector("[data-drawing]")?.replaceWith(drawing.element);
     } else if (v.phase === "lobby") {
       lobby?.update(v);
+    }
+    if (v.phase === "captions" && !demo) {
+      const send = stage.querySelector<HTMLButtonElement>(".responses form button");
+      if (send) send.disabled = !v.deadline || drawing?.ready === false;
+      stage.querySelector<HTMLElement>(".draw-clock")!.hidden = !v.deadline;
+      if (v.deadline) stage.querySelector<HTMLElement>("[data-start-clock]")!.hidden = true;
     }
     if (v.phase === "reveal") recap?.update(v);
     if (v.phase === "vote") {
@@ -472,7 +522,12 @@ export function mountDraw(app: HTMLElement) {
       }
     }
     const progress = stage.querySelector("[data-progress]");
-    if (progress)
+    if (progress && v.phase === "captions" && !v.deadline) {
+      const count = v.players.filter(p => p.connected).length;
+      progress.textContent = v.loadingPlayers
+        ? `Рисунок открыли ${count - v.loadingPlayers.length} из ${count}`
+        : "Ждём загрузки рисунка у всех игроков";
+    } else if (progress)
       progress.textContent =
         v.phase === "reveal"
           ? "Разгадка"
@@ -480,7 +535,15 @@ export function mountDraw(app: HTMLElement) {
     tick();
   }
   function tick() {
-    if (transitioning || !view?.deadline) return;
+    if (transitioning || !view) return;
+    if (!view.deadline) {
+      if (view.phase === "captions" && !demo) {
+        const button = stage.querySelector<HTMLButtonElement>("[data-start-clock]");
+        if (button) button.hidden = view.you !== view.host ||
+          Date.now() + clockOffset < view.startedAt + DRAW_PICTURE_WAIT;
+      }
+      return;
+    }
     const remaining = Math.max(
       0,
       Math.ceil((view.deadline - Date.now() - clockOffset) / 1000),

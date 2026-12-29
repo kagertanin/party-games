@@ -14,6 +14,7 @@ import {
   DRAW_KICKED,
   drawIntro,
   DRAW_MAX,
+  DRAW_PICTURE_WAIT,
   DRAW_TIMES,
   type Phase,
   type DrawView,
@@ -47,6 +48,9 @@ export class DrawRoom extends Room {
   private turn = 0;
   private submitted = new Set<string>();
   private captions = new Map<string, string>();
+  private pictureReady = new Set<string>();
+  private lastPictureRequest = new Map<string, number>();
+  private clockControls = new Set<string>();
   private choices: Option[] = [];
   private votes = new Map<string, string>();
   private hearts = new Map<string, Set<string>>();
@@ -57,7 +61,36 @@ export class DrawRoom extends Room {
     this.roomId = "R" + randomBytes(3).toString("hex").toUpperCase();
     this.maxClients = DRAW_MAX;
     this.setPrivate(true);
-    this.onMessage("sync", (client) => this.sendView(client));
+    this.onMessage("sync", (client, options) => {
+      if (options?.pictureGate) this.clockControls.add(client.sessionId);
+      this.sendView(client);
+    });
+    this.onMessage("picture", (client, path) => {
+      if (!["captions", "vote", "reveal"].includes(this.phase)) return;
+      const slot = this.pictures.get(this.artist)?.slot;
+      if (!slot || path !== slot.url) return;
+      const now = Date.now();
+      if (now - (this.lastPictureRequest.get(client.sessionId) ?? 0) < 4000)
+        return;
+      const bytes = slot.read();
+      if (!bytes) return;
+      this.lastPictureRequest.set(client.sessionId, now);
+      client.send("picture", { path, bytes });
+    });
+    this.onMessage("pictureReady", (client, path) => {
+      const id = client.sessionId;
+      if (
+        this.phase !== "captions" || this.deadline || this.pictureReady.has(id) ||
+        path !== this.pictures.get(this.artist)?.slot.url
+      ) return;
+      this.pictureReady.add(id);
+      if (this.startCaptionClock()) this.broadcastView();
+      else {
+        // Only the host displays individual loading progress.
+        const host = this.clients.find(c => c.sessionId === this.host);
+        if (host) this.sendView(host);
+      }
+    });
     this.onMessage("play", (client, msg) => {
       if (
         !msg ||
@@ -78,6 +111,10 @@ export class DrawRoom extends Room {
       this.update();
     });
     this.setSimulationInterval(() => {
+      // A host who opened the page before this release has no manual override.
+      if (this.phase === "captions" && !this.deadline &&
+          !this.clockControls.has(this.host) && this.startCaptionClock(true))
+        this.broadcastView();
       if (this.expired()) this.advance();
     }, 150);
   }
@@ -114,8 +151,12 @@ export class DrawRoom extends Room {
     const p = this.members.get(client.sessionId);
     if (!p) return;
     p.connected = false;
+    this.pictureReady.delete(p.id);
+    this.lastPictureRequest.delete(p.id);
+    this.clockControls.delete(p.id);
     if (this.host === p.id)
       this.host = [...this.members.values()].find((m) => m.connected)?.id ?? "";
+    this.startCaptionClock();
     this.broadcastView();
     if (!consented) {
       try {
@@ -194,6 +235,21 @@ export class DrawRoom extends Room {
   private get artist() {
     return this.order[this.turn];
   }
+  private loadingPlayers() {
+    return this.order.filter(id =>
+      this.members.get(id)?.connected && !this.pictureReady.has(id),
+    );
+  }
+  private startCaptionClock(force = false) {
+    if (this.phase !== "captions" || this.deadline) return false;
+    const now = Date.now();
+    if (this.loadingPlayers().length &&
+        (!force || now < this.startedAt + DRAW_PICTURE_WAIT)) return false;
+    // A quick load overlaps the title. Slower players still get the full turn.
+    this.deadline = Math.max(now, this.startedAt + drawIntro("captions")) +
+      DRAW_TIMES.captions;
+    return true;
+  }
   private action(
     id: string,
     msg: {
@@ -251,8 +307,13 @@ export class DrawRoom extends Room {
       this.submitted.add(id);
       return;
     }
+    if (msg.type === "startClock" && id === this.host) {
+      this.startCaptionClock(true);
+      return;
+    }
     if (
       this.phase === "captions" &&
+      this.deadline > 0 &&
       msg.type === "caption" &&
       id !== this.artist &&
       !this.captions.has(id)
@@ -320,12 +381,16 @@ export class DrawRoom extends Room {
   }
   private nextPicture() {
     this.captions.clear();
+    this.pictureReady.clear();
+    this.lastPictureRequest.clear();
     this.choices = [];
     this.votes.clear();
     this.hearts.clear();
     this.beats = [];
     this.beat = 0;
     this.setStage(this.turn < this.order.length ? "captions" : "results");
+    if (this.phase === "captions" && this.pictures.get(this.artist)?.slot.exists() &&
+        this.loadingPlayers().length) this.deadline = 0;
   }
   private advance() {
     switch (this.phase) {
@@ -405,6 +470,9 @@ export class DrawRoom extends Room {
     }
     if (["captions", "vote", "reveal"].includes(this.phase)) {
       v.picture = pic?.slot.exists() ? pic.slot.url : undefined;
+      if (v.picture) v.pictureFallback = true;
+      if (this.phase === "captions" && !this.deadline && you === this.host)
+        v.loadingPlayers = this.loadingPlayers();
       v.artist = this.artist;
       v.done =
         this.phase === "captions"

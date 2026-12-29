@@ -14,7 +14,7 @@ const view = (r: Room) => latest.get(r.sessionId)!;
 function watch(room: Room) {
   room.onMessage<DrawView>("view", (v) => latest.set(room.sessionId, v));
   room.onMessage<string>("problem", (msg) => failures.push(msg));
-  room.send("sync");
+  room.send("sync", { pictureGate: true });
   return room;
 }
 async function until(check: () => boolean, label: string, limit = 36000) {
@@ -148,10 +148,23 @@ try {
     const artist = screen.artist!;
     assert.ok(!seen.has(artist));
     seen.add(artist);
-    assert.deepEqual(
-      Buffer.from(await (await fetch(endpoint + screen.picture)).arrayBuffer()),
-      png,
+    assert.ok(screen.picture);
+    assert.ok(rooms.every((r) => view(r).deadline === 0));
+    await Promise.all(
+      rooms.map(async (r) => {
+        const path = view(r).picture;
+        assert.equal(path, screen.picture);
+        const response = await fetch(endpoint + path);
+        assert.equal(response.status, 200);
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+        r.send("pictureReady", path);
+      }),
     );
+    await until(
+      () => rooms.every((r) => view(r).deadline > 0),
+      "picture acknowledgements " + i,
+    );
+    assert.equal(new Set(rooms.map((r) => view(r).deadline)).size, 1);
     const guessers = rooms.filter((r) => r.sessionId !== artist);
     for (const r of guessers) {
       assert.equal(view(r).prompt, undefined);
@@ -252,7 +265,7 @@ try {
     portraits,
   );
   console.log(
-    "12 ready portraits, 12 players, 12 drawings, 132 captions and votes, images, reconnection, all scores and rematch verified.",
+    "12 ready portraits, 12 players, 144 drawing deliveries, 132 captions and votes, reconnection, all scores and rematch verified.",
   );
 } finally {
   await Promise.allSettled(rooms.map((r) => r.leave()));
